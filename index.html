@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>Tarjeta Navideña RA</title>
+
+  <!-- A-Frame + MindAR (desde CDN, sin instalar nada) -->
+  <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js"></script>
+
+  <style>
+    body, html {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #000;
+      font-family: system-ui, sans-serif;
+    }
+    #boton-iniciar {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: rgba(10, 15, 25, 0.92);
+      color: #fff;
+      text-align: center;
+      padding: 20px;
+    }
+    #boton-iniciar button {
+      margin-top: 16px;
+      padding: 14px 28px;
+      font-size: 18px;
+      font-weight: bold;
+      border: none;
+      border-radius: 10px;
+      background: #2e8b57;
+      color: #fff;
+      cursor: pointer;
+    }
+  </style>
+
+  <script>
+    // Shader personalizado para leer vídeo Side-by-Side Alpha (izquierda: color, derecha: máscara)
+    AFRAME.registerComponent('sbs-alpha-video', {
+      schema: {
+        src: { type: 'selector' }
+      },
+      init: function () {
+        const videoEl = this.data.src;
+        if (!videoEl) return;
+
+        const texture = new THREE.VideoTexture(videoEl);
+        texture.minFilter = THREE.LinearFilter;
+        texture.magFilter = THREE.LinearFilter;
+        texture.format = THREE.RGBAFormat;
+
+        const material = new THREE.ShaderMaterial({
+          transparent: true,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          uniforms: {
+            uTexture: { value: texture }
+          },
+          vertexShader: `
+            varying vec2 vUv;
+            void main() {
+              vUv = uv;
+              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }
+          `,
+          fragmentShader: `
+            uniform sampler2D uTexture;
+            varying vec2 vUv;
+            void main() {
+              // Mitad izquierda (0.0 a 0.5): Color RGB
+              vec2 colorUv = vec2(vUv.x * 0.5, vUv.y);
+              // Mitad derecha (0.5 a 1.0): Máscara Alfa (blanco/negro)
+              vec2 alphaUv = vec2(0.5 + vUv.x * 0.5, vUv.y);
+
+              vec4 color = texture2D(uTexture, colorUv);
+              float alpha = texture2D(uTexture, alphaUv).r;
+
+              gl_FragColor = vec4(color.rgb, alpha);
+            }
+          `
+        });
+
+        const mesh = this.el.getObject3D('mesh');
+        if (mesh) {
+          mesh.material = material;
+        } else {
+          this.el.addEventListener('object3dset', () => {
+            this.el.getObject3D('mesh').material = material;
+          });
+        }
+      }
+    });
+  </script>
+</head>
+<body>
+  <!-- Pantalla inicial necesaria para que Chrome en iPhone/Android permita reproducir el vídeo -->
+  <div id="boton-iniciar">
+    <h2>Tarjeta Navideña RA</h2>
+    <p>Toca el botón y apunta la cámara hacia la tarjeta.</p>
+    <button id="btn-start">Iniciar experiencia</button>
+  </div>
+
+  <a-scene
+    mindar-image="imageTargetSrc: ./targets.mind; uiScanning: yes; filterMinCF: 0.0001; filterBeta: 0.001;"
+    color-space="sRGB"
+    renderer="colorManagement: true, physicallyCorrectLights, alpha: true"
+    vr-mode-ui="enabled: false"
+    device-orientation-permission-ui="enabled: false"
+  >
+    <a-assets>
+      <video
+        id="perrito-video"
+        src="./perrito_ar_sbs.mp4"
+        preload="auto"
+        loop
+        muted
+        playsinline
+        webkit-playsinline
+        crossorigin="anonymous"
+      ></video>
+    </a-assets>
+
+    <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
+
+    <!-- Ancla que aparece cuando la cámara detecta la tarjeta -->
+    <a-entity id="target-entity" mindar-image-target="targetIndex: 0">
+      <!-- Plano 16:9 (ajusta width/height o position si quieres al perrito más grande o más arriba) -->
+      <a-plane
+        id="perrito-plane"
+        position="0 0 0.05"
+        width="1.2"
+        height="0.675"
+        sbs-alpha-video="src: #perrito-video"
+      ></a-plane>
+    </a-entity>
+  </a-scene>
+
+  <script>
+    const btnStart = document.getElementById('btn-start');
+    const overlay = document.getElementById('boton-iniciar');
+    const video = document.getElementById('perrito-video');
+    const targetEntity = document.getElementById('target-entity');
+
+    // Desbloquea el vídeo en iOS/Android con el toque del usuario
+    btnStart.addEventListener('click', () => {
+      overlay.style.display = 'none';
+      video.play().then(() => {
+        video.pause();
+        video.currentTime = 0;
+      }).catch(err => console.log('Error al desbloquear vídeo:', err));
+    });
+
+    // Reproduce cuando detecta la tarjeta, pausa cuando la pierde
+    targetEntity.addEventListener('targetFound', () => {
+      video.currentTime = 0;
+      video.play();
+    });
+
+    targetEntity.addEventListener('targetLost', () => {
+      video.pause();
+    });
+  </script>
+</body>
+</html>
